@@ -80,17 +80,17 @@ def resolve_directory_snapshot_source(source_path: Path) -> ResolvedDirectorySna
     captured_source = staging_root / DIRECTORY_SNAPSHOT_DIRECTORY
     try:
         scan = capture_directory(resolved_path, captured_source)
+        manifest = _manifest_from_scan(scan.files, scan.tree_digest)
+        source = DirectorySnapshotSource(original_path=scan.root, tree_digest=scan.tree_digest)
+        return ResolvedDirectorySnapshotSource(
+            source=source,
+            manifest=manifest,
+            captured_source=captured_source,
+            staging_root=staging_root,
+        )
     except DirectoryScanError as error:
         shutil.rmtree(staging_root, ignore_errors=True)
         raise DirectorySourceResolutionError(str(error)) from error
     except BaseException:
         shutil.rmtree(staging_root, ignore_errors=True)
         raise
-    manifest = _manifest_from_scan(scan.files, scan.tree_digest)
-    source = DirectorySnapshotSource(original_path=scan.root, tree_digest=scan.tree_digest)
-    return ResolvedDirectorySnapshotSource(
-        source=source,
-        manifest=manifest,
-        captured_source=captured_source,
-        staging_root=staging_root,
-    )
