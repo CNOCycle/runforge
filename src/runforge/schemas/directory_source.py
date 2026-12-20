@@ -5,10 +5,15 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
-from runforge.schemas.validation import require_exact_fields, require_object, require_text
+from runforge.schemas.validation import (
+    require_exact_fields,
+    require_object,
+    require_safe_relative_posix_path,
+    require_text,
+)
 
 
 DIRECTORY_SOURCE_MANIFEST_SCHEMA_VERSION = 1
@@ -28,19 +33,7 @@ class DirectorySourceError(ValueError):
 
 def require_safe_relative_source_path(value: Any, context: str = "source path") -> str:
     """Return one normalized portable relative POSIX path below a source root."""
-    path = require_text(value, context, DirectorySourceError)
-    if "\\" in path:
-        raise DirectorySourceError(f"{context} must use a safe relative POSIX path")
-    posix_path = PurePosixPath(path)
-    if (
-        posix_path.is_absolute()
-        or PureWindowsPath(path).is_absolute()
-        or PureWindowsPath(path).drive
-        or path != posix_path.as_posix()
-        or any(part in {".", ".."} for part in posix_path.parts)
-    ):
-        raise DirectorySourceError(f"{context} must use a safe relative POSIX path")
-    return path
+    return require_safe_relative_posix_path(value, context, DirectorySourceError)
 
 
 @dataclass(frozen=True)

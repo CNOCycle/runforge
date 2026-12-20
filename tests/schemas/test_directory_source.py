@@ -23,10 +23,35 @@ def test_directory_source_entry_round_trip():
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "/absolute.txt",
+        "../escape.txt",
+        "nested/../escape.txt",
+        "./relative.txt",
+        "nested\\windows.txt",
+        "C:drive-relative.txt",
+        "nested//duplicate.txt",
+    ],
+)
+def test_directory_source_entry_rejects_unsafe_relative_paths(path):
+    with pytest.raises(DirectorySourceError, match="safe relative POSIX path"):
+        DirectorySourceEntry(path=path, executable=False, sha256="a" * 64)
+
+
+@pytest.mark.parametrize(
+    "make_entry",
+    [lambda data: DirectorySourceEntry(**data), DirectorySourceEntry.from_dict],
+    ids=["constructor", "decoder"],
+)
+def test_directory_source_entry_rejects_embedded_nul_in_path(make_entry):
+    with pytest.raises(DirectorySourceError, match="^manifest entry path must use a safe relative POSIX path$"):
+        make_entry({"path": "nested/file\x00.txt", "executable": False, "sha256": "a" * 64})
+
+
+@pytest.mark.parametrize(
     "factory, match",
     [
-        (lambda: DirectorySourceEntry(path="/abs.txt", executable=False, sha256="a" * 64), "safe relative"),
-        (lambda: DirectorySourceEntry(path="../escape.txt", executable=False, sha256="a" * 64), "safe relative"),
         (lambda: DirectorySourceEntry(path="file.txt", executable=False, sha256="not-hex"), "SHA-256"),
         (lambda: DirectorySourceEntry(path="file.txt", executable="yes", sha256="a" * 64), "boolean"),
     ],

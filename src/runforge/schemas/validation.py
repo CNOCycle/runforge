@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
 
@@ -12,6 +13,25 @@ def require_text(value: Any, context: str, error_type: type[ValueError]) -> str:
     if not isinstance(value, str) or not value.strip():
         raise error_type(f"{context} must be a non-empty string")
     return value
+
+
+def require_safe_relative_posix_path(value: Any, context: str, error_type: type[ValueError]) -> str:
+    """Return a normalized, portable relative POSIX path."""
+    path = require_text(value, context, error_type)
+    error_message = f"{context} must use a safe relative POSIX path"
+    if "\x00" in path or "\\" in path:
+        raise error_type(error_message)
+    posix_path = PurePosixPath(path)
+    windows_path = PureWindowsPath(path)
+    if (
+        posix_path.is_absolute()
+        or windows_path.is_absolute()
+        or windows_path.drive
+        or path != posix_path.as_posix()
+        or any(part in {".", ".."} for part in posix_path.parts)
+    ):
+        raise error_type(error_message)
+    return path
 
 
 def require_object(value: Any, context: str, error_type: type[ValueError]) -> Mapping[str, Any]:
