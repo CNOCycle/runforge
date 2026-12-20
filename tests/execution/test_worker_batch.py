@@ -210,17 +210,16 @@ def test_worker_skips_experiment_that_becomes_non_runnable_after_claim(tmp_path)
     assert not (second / "claim").exists()
 
 
-def test_worker_reports_claim_error_through_progress_and_continues(tmp_path, monkeypatch, capsys):
+def test_worker_reports_claim_encoding_error_and_continues(tmp_path, monkeypatch, capsys):
     _plan(tmp_path, "claim-error", "print('first')\n")
     _plan(tmp_path, "runs-after-claim-error", "print('second')\n")
     original = worker_module.try_acquire_claim
-    calls = 0
+    failed_layouts = []
 
     def fail_first(layout):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise worker_module.ClaimError("permission denied")
+        if not failed_layouts:
+            failed_layouts.append(layout)
+            return original(layout, owner="worker\udcff")
         return original(layout)
 
     monkeypatch.setattr(worker_module, "try_acquire_claim", fail_first)
@@ -235,4 +234,6 @@ def test_worker_reports_claim_error_through_progress_and_continues(tmp_path, mon
     assert result.skipped == 0
     assert capsys.readouterr().err == ""
     warning = next(event for event in events if event.phase == "warning")
-    assert warning.error == "Could not acquire claim: permission denied"
+    (failed_layout,) = failed_layouts
+    assert warning.error.startswith(f"Could not acquire claim: Could not write claim for {failed_layout.root}:")
+    assert not failed_layout.claim.exists()
