@@ -40,6 +40,16 @@ def test_input_rejects_unsafe_relative_paths(path):
 
 
 @pytest.mark.parametrize(
+    "make_entry",
+    [lambda data: PlannedInput(**data), PlannedInput.from_dict],
+    ids=["constructor", "decoder"],
+)
+def test_input_rejects_embedded_nul_in_path(make_entry):
+    with pytest.raises(PlannedInputError, match=r"^input\.path must use a safe relative POSIX path$"):
+        make_entry({"path": "nested/file\x00.json", "kind": "copy", "sha256": "a" * 64})
+
+
+@pytest.mark.parametrize(
     "kind, digest, match",
     [
         ("template", "a" * 64, "input.kind"),
