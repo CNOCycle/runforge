@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from runforge.planning import text_templates
 from runforge.planning.inputs import InputRenderingError, InputTemplate, render_input_templates
 
 
@@ -93,6 +94,27 @@ def test_text_templates_preserve_valid_yaml_and_ini_bytes_after_validation():
 
     assert rendered[0].content == b"; retained\n[eval]\ncheckpoint=/reports/baseline/artifacts/training/model.pt\n"
     assert rendered[1].content == b'# retained\noutput: "/reports/baseline/artifacts/training"\n'
+
+
+def test_input_batch_validates_replacements_once_for_text_and_json(monkeypatch):
+    templates = (
+        InputTemplate(path="a.txt", kind="text-template", content="{AMP}"),
+        InputTemplate(path="b.txt", kind="text-template", content="amp={AMP}"),
+        InputTemplate(path="c.json", kind="json-template", content='"{AMP}"'),
+    )
+    check_scalar = text_templates.is_json_scalar
+    checked = []
+
+    def record_validation(value):
+        checked.append(value)
+        return check_scalar(value)
+
+    monkeypatch.setattr(text_templates, "is_json_scalar", record_validation)
+    rendered = render_input_templates(templates, {"AMP": False})
+
+    assert [entry.content for entry in rendered] == [b"false", b"amp=false", b"false\n"]
+    assert len(checked) == 1
+    assert checked[0] is False
 
 
 def test_templates_reject_unsafe_paths_duplicates_and_non_scalar_values():

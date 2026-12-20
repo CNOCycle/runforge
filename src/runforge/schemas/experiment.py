@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -10,6 +9,8 @@ from typing import Any
 from runforge.schemas.directory_source import DirectorySnapshotSource, VerifiedDirectorySource
 from runforge.schemas.source import GitSource
 from runforge.schemas.validation import (
+    PLACEHOLDER_PATTERN,
+    JsonScalar,
     require_exact_fields,
     require_json_scalar_mapping,
     require_object,
@@ -18,7 +19,6 @@ from runforge.schemas.validation import (
 )
 
 
-_PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 EXPERIMENT_SCHEMA_VERSION = 1
 _CONFIGURATION_SCHEMA_VERSION = 3
 _STATUS_STATES = frozenset({"created", "init", "inprogress", "completed", "failed"})
@@ -97,7 +97,7 @@ class ExperimentCommand:
             replacements[key] = value
 
         def render(text: str) -> str:
-            return _PLACEHOLDER_PATTERN.sub(lambda match: replacements.get(match.group(1), match.group(0)), text)
+            return PLACEHOLDER_PATTERN.sub(lambda match: replacements.get(match.group(1), match.group(0)), text)
 
         if self.mode == "argv":
             return ExperimentCommand.argv(tuple(render(argument) for argument in self.arguments))
@@ -136,7 +136,7 @@ class ExperimentConfiguration:
     environment: Mapping[str, str]
     source: GitSource | VerifiedDirectorySource | DirectorySnapshotSource
     created_at: str
-    parameters: Mapping[str, str | int | float | bool] = field(default_factory=dict)
+    parameters: Mapping[str, JsonScalar] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         require_text(self.experiment_id, "experiment_id", ExperimentSchemaError)
