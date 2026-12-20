@@ -459,6 +459,36 @@ def test_matrix_planner_directory_snapshot_cleans_up_staging_after_publishing_al
     assert not leftovers
 
 
+def test_matrix_snapshot_publication_failure_rolls_back_plans_and_staging(tmp_path, monkeypatch):
+    template = PlanRequest(
+        name="ablation",
+        command=ExperimentCommand.argv(("python", "train.py", "--seed={SEED}")),
+        source_path=_verified_directory_source(tmp_path),
+        output_root=tmp_path / "reports",
+        directory_source_mode="directory-snapshot",
+    )
+    publish = planner_module._publish
+    published = []
+    staging_roots = []
+
+    def fail_second_publication(prepared, *, patch, directory_manifest, captured_source):
+        assert captured_source.is_dir()
+        staging_roots.append(captured_source.parent)
+        if published:
+            assert published[0].is_dir()
+            raise OSError("second publication failed")
+        publish(prepared, patch=patch, directory_manifest=directory_manifest, captured_source=captured_source)
+        published.append(prepared.destination)
+
+    monkeypatch.setattr(planner_module, "_publish", fail_second_publication)
+    with pytest.raises(OSError, match="second publication failed"):
+        plan_matrix(MatrixPlanRequest(template=template, parameters={"SEED": [1, 2]}))
+
+    assert len(set(staging_roots)) == 1
+    assert not staging_roots[0].exists()
+    assert list((template.output_root / "snapshot").iterdir()) == []
+
+
 def test_matrix_planner_rejects_verified_directory_output_root_at_or_below_source(tmp_path):
     source = _verified_directory_source(tmp_path)
     template = PlanRequest(

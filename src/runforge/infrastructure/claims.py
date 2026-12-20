@@ -96,7 +96,7 @@ def try_acquire_claim(
         raise ClaimError(f"Could not acquire claim for {experiment.root}: {error}") from error
     try:
         save_json_object(experiment.claim_file, claim.to_dict())
-    except (OSError, JsonStoreError) as error:
+    except (OSError, ValueError) as error:
         try:
             experiment.claim.rmdir()
         except OSError as cleanup_error:

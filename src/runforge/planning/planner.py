@@ -8,15 +8,18 @@ import shlex
 import shutil
 import uuid
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 from runforge.infrastructure.clock import utc_now
 from runforge.infrastructure.slug import slugify
 from runforge.infrastructure.storage import ExperimentDirectory
 from runforge.planning.directory_source import (
     DirectorySourceResolutionError,
+    ResolvedDirectorySnapshotSource,
     resolve_directory_snapshot_source,
     resolve_verified_directory_source,
 )
@@ -37,7 +40,6 @@ from runforge.schemas.source import GitSource, PinnedGitSource
 
 _COMMIT_PREFIX_LENGTH = 8
 _DEFAULT_OUTPUT_ROOT = Path("reports")
-_DIRECTORY_SOURCE_MODES = frozenset({"verified-directory", "directory-snapshot"})
 _DIRECTORY_SOURCE_BANDS = {"verified-directory": "verified", "directory-snapshot": "snapshot"}
 
 
@@ -84,8 +86,8 @@ class PlanRequest:
     def _validate_directory_source_mode(self) -> None:
         if self.directory_source_mode is None:
             return
-        if self.directory_source_mode not in _DIRECTORY_SOURCE_MODES:
-            choices = ", ".join(sorted(_DIRECTORY_SOURCE_MODES))
+        if self.directory_source_mode not in _DIRECTORY_SOURCE_BANDS:
+            choices = ", ".join(sorted(_DIRECTORY_SOURCE_BANDS))
             raise PlanningError(f"directory_source_mode must be one of: {choices}")
         if self.source is not None:
             raise PlanningError("directory_source_mode and a pinned Git source are mutually exclusive")
@@ -124,22 +126,39 @@ class _PreparedExperiment:
     inputs: tuple[RenderedInput, ...]
 
 
+@dataclass(frozen=True)
+class _DirectoryPlan:
+    output_root: Path
+    band: str
+    source: VerifiedDirectorySource | DirectorySnapshotSource
+    manifest: DirectorySourceManifest
+    captured_source: Path | None
+
+
 def plan_experiment(request: PlanRequest) -> Path:
     """Create one self-contained Git-backed or non-Git experiment plan."""
-    if request.directory_source_mode == "verified-directory":
-        return _plan_verified_directory_experiment(request)
-    if request.directory_source_mode == "directory-snapshot":
-        return _plan_directory_snapshot_experiment(request)
-    return _plan_resolved_experiment(request, _resolve_source(request))
+    mode = request.directory_source_mode
+    if mode is None:
+        return _plan_resolved_experiment(request, _resolve_source(request))
+    with _resolve_directory_plan(request, mode) as directory:
+        source = directory.source
+        destination = _destination(directory.output_root, directory.band, source.tree_digest, request.name)
+        prepared = _prepare_experiment(request, source, destination, {}, utc_now())
+        _publish(prepared, directory_manifest=directory.manifest, captured_source=directory.captured_source)
+        return destination
 
 
 def plan_matrix(request: MatrixPlanRequest) -> tuple[Path, ...]:
     """Create one experiment plan per parameter combination, sharing one resolved source."""
     template = request.template
-    if template.directory_source_mode == "verified-directory":
-        return _plan_verified_directory_matrix(request)
-    if template.directory_source_mode == "directory-snapshot":
-        return _plan_directory_snapshot_matrix(request)
+    mode = template.directory_source_mode
+    if mode is not None:
+        with _resolve_directory_plan(template, mode) as directory:
+            source = directory.source
+            prepared = _prepare_matrix(request, source, directory.output_root, directory.band, source.tree_digest)
+            return _publish_all(
+                prepared, directory_manifest=directory.manifest, captured_source=directory.captured_source
+            )
     resolved = _resolve_source(template)
     created = _plan_resolved_matrix(request, resolved)
     _warn_untracked(resolved.source.untracked_files)
@@ -168,43 +187,33 @@ def _plan_resolved_experiment(request: PlanRequest, resolved: ResolvedGitSource)
     return destination
 
 
-def _plan_verified_directory_experiment(request: PlanRequest) -> Path:
-    """Publish one self-contained verified-directory plan without copying source bytes."""
-    try:
-        resolved = resolve_verified_directory_source(request.source_path)
-    except DirectorySourceResolutionError as error:
-        raise PlanningError(str(error)) from error
-    source = resolved.source
-    if request.output_root is None:
-        raise PlanningError("output_root is required for verified-directory plans")
-    output_root = request.output_root.expanduser().resolve()
-    _require_output_root_outside_source(output_root, source.path)
-    band = _DIRECTORY_SOURCE_BANDS[request.directory_source_mode]
-    destination = _destination(output_root, band, source.tree_digest, request.name)
-    prepared = _prepare_experiment(request, source, destination, {}, utc_now())
-    _publish(prepared, directory_manifest=resolved.manifest)
-    return destination
+@contextmanager
+def _resolve_directory_plan(request: PlanRequest, mode: str) -> Iterator[_DirectoryPlan]:
+    """Resolve directory source metadata and own snapshot staging until publication ends."""
+    with ExitStack() as cleanup:
+        try:
+            resolved = (
+                resolve_directory_snapshot_source(request.source_path)
+                if mode == "directory-snapshot"
+                else resolve_verified_directory_source(request.source_path)
+            )
+        except DirectorySourceResolutionError as error:
+            raise PlanningError(str(error)) from error
 
+        captured_source = None
+        if isinstance(resolved, ResolvedDirectorySnapshotSource):
+            cleanup.callback(shutil.rmtree, resolved.staging_root, ignore_errors=True)
+            captured_source = resolved.captured_source
+            source_path = resolved.source.original_path
+        else:
+            source_path = resolved.source.path
 
-def _plan_directory_snapshot_experiment(request: PlanRequest) -> Path:
-    """Capture and publish one self-contained directory-snapshot plan."""
-    try:
-        resolved = resolve_directory_snapshot_source(request.source_path)
-    except DirectorySourceResolutionError as error:
-        raise PlanningError(str(error)) from error
-    try:
-        source = resolved.source
-        if request.output_root is None:
-            raise PlanningError("output_root is required for directory-snapshot plans")
-        output_root = request.output_root.expanduser().resolve()
-        _require_output_root_outside_source(output_root, source.original_path)
-        band = _DIRECTORY_SOURCE_BANDS[request.directory_source_mode]
-        destination = _destination(output_root, band, source.tree_digest, request.name)
-        prepared = _prepare_experiment(request, source, destination, {}, utc_now())
-        _publish(prepared, directory_manifest=resolved.manifest, captured_source=resolved.captured_source)
-        return destination
-    finally:
-        shutil.rmtree(resolved.staging_root, ignore_errors=True)
+        # PlanRequest requires an output root for either directory mode.
+        output_root = cast(Path, request.output_root).expanduser().resolve()
+        _require_output_root_outside_source(output_root, source_path)
+        yield _DirectoryPlan(
+            output_root, _DIRECTORY_SOURCE_BANDS[mode], resolved.source, resolved.manifest, captured_source
+        )
 
 
 def _require_output_root_outside_source(output_root: Path, source_path: Path) -> None:
@@ -219,43 +228,6 @@ def _plan_resolved_matrix(request: MatrixPlanRequest, resolved: ResolvedGitSourc
     output_root = template.output_root or resolved.repository.root / _DEFAULT_OUTPUT_ROOT
     prepared = _prepare_matrix(request, source, output_root, source.branch, source.commit)
     return _publish_all(prepared, patch=resolved.patch)
-
-
-def _plan_verified_directory_matrix(request: MatrixPlanRequest) -> tuple[Path, ...]:
-    """Scan once and publish independent verified-directory plans without copying source bytes."""
-    template = request.template
-    try:
-        resolved = resolve_verified_directory_source(template.source_path)
-    except DirectorySourceResolutionError as error:
-        raise PlanningError(str(error)) from error
-    source = resolved.source
-    if template.output_root is None:
-        raise PlanningError("output_root is required for verified-directory plans")
-    output_root = template.output_root.expanduser().resolve()
-    _require_output_root_outside_source(output_root, source.path)
-    band = _DIRECTORY_SOURCE_BANDS["verified-directory"]
-    prepared = _prepare_matrix(request, source, output_root, band, source.tree_digest)
-    return _publish_all(prepared, directory_manifest=resolved.manifest)
-
-
-def _plan_directory_snapshot_matrix(request: MatrixPlanRequest) -> tuple[Path, ...]:
-    """Capture the source once and publish independent self-contained snapshot plans."""
-    template = request.template
-    try:
-        resolved = resolve_directory_snapshot_source(template.source_path)
-    except DirectorySourceResolutionError as error:
-        raise PlanningError(str(error)) from error
-    try:
-        source = resolved.source
-        if template.output_root is None:
-            raise PlanningError("output_root is required for directory-snapshot plans")
-        output_root = template.output_root.expanduser().resolve()
-        _require_output_root_outside_source(output_root, source.original_path)
-        band = _DIRECTORY_SOURCE_BANDS["directory-snapshot"]
-        prepared = _prepare_matrix(request, source, output_root, band, source.tree_digest)
-        return _publish_all(prepared, directory_manifest=resolved.manifest, captured_source=resolved.captured_source)
-    finally:
-        shutil.rmtree(resolved.staging_root, ignore_errors=True)
 
 
 def _prepare_matrix(

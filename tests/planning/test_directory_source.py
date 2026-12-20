@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -13,6 +14,7 @@ from runforge.planning.directory_source import (
     resolve_directory_snapshot_source,
     resolve_verified_directory_source,
 )
+from runforge.schemas.directory_source import DirectorySourceError
 
 
 def test_resolve_verified_directory_source_scans_and_normalizes_identity(tmp_path):
@@ -133,3 +135,18 @@ def test_resolve_directory_snapshot_source_cleans_up_staging_on_capture_failure(
     leftovers = set(Path(tempfile.gettempdir()).glob("runforge-snapshot-*"))
     assert not leftovers
     assert set(tmp_path.iterdir()) == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Backslashes in filenames require POSIX")
+def test_resolve_directory_snapshot_source_cleans_up_staging_on_manifest_failure(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "bad\\name.txt").write_text("example", encoding="utf-8")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(staging))
+
+    with pytest.raises(DirectorySourceError, match="safe relative POSIX path"):
+        resolve_directory_snapshot_source(source)
+
+    assert list(staging.iterdir()) == []

@@ -346,8 +346,15 @@ def _acquire_candidate_claim(experiment, request, progress):
     """Return execution ownership or the outcome that ends this candidate."""
     try:
         claim = try_acquire_claim(experiment)
-    except (ClaimError, SchedulingError, ValueError) as error:
-        return None, _claim_failure_outcome(experiment, request, progress, error)
+    except ClaimError as error:
+        _notify_progress(
+            progress,
+            replace(
+                _progress_event("warning", experiment, request.stream_output),
+                error=f"Could not acquire claim: {error}",
+            ),
+        )
+        return None, "invalid"
     if claim is None:
         return None, "claim_contended"
     return claim, None
@@ -363,20 +370,6 @@ def _execution_error_outcome(experiment, request, progress, error, reported_fail
             ),
         )
     return "invalid" if isinstance(error, SchedulingError) else "failed"
-
-
-def _claim_failure_outcome(experiment, request, progress, error):
-    if isinstance(error, ExperimentNotRunnableError):
-        return "stale"
-    _notify_progress(
-        progress,
-        replace(
-            _progress_event("warning", experiment, request.stream_output),
-            error=f"Could not acquire claim: {error}",
-        ),
-    )
-    # Ownership was never acquired, so no execution attempt failed.
-    return "invalid"
 
 
 def _run_claimed_experiment(

@@ -154,3 +154,17 @@ def test_partial_claim_write_removes_claim_directory(tmp_path, monkeypatch):
         try_acquire_claim(layout)
 
     assert not layout.claim.exists()
+
+
+def test_claim_encoding_error_cleans_up_and_allows_retry(tmp_path):
+    layout = ExperimentDirectory.resolve(tmp_path / "experiment")
+    layout.root.mkdir()
+
+    with pytest.raises(ClaimError, match="Could not write claim") as error:
+        try_acquire_claim(layout, owner="worker\udcff")
+
+    assert isinstance(error.value.__cause__, UnicodeEncodeError)
+    assert not layout.claim.exists()
+    claim = try_acquire_claim(layout, owner="worker")
+    assert claim is not None
+    assert load_claim(layout) == claim
