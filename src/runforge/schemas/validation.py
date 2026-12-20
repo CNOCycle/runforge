@@ -3,9 +3,26 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping
 from pathlib import PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, TypeGuard
+
+
+JsonScalar = str | int | float | bool
+PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
+
+
+def is_json_scalar(value: object) -> TypeGuard[JsonScalar]:
+    """Check the scalar types supported by RunForge's parameters."""
+    return isinstance(value, (str, int)) or (isinstance(value, float) and math.isfinite(value))
+
+
+def json_scalar_text(value: JsonScalar) -> str:
+    """Convert a scalar to text for substitution."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
 
 
 def require_text(value: Any, context: str, error_type: type[ValueError]) -> str:
@@ -70,17 +87,12 @@ def require_json_scalar_mapping(
     value: Any,
     context: str,
     error_type: type[ValueError],
-) -> dict[str, str | int | float | bool]:
+) -> dict[str, JsonScalar]:
     """Return a copied mapping of names to finite JSON scalar values."""
     if not isinstance(value, Mapping):
         raise error_type(f"{context} must map non-empty strings to JSON scalar values")
     result = dict(value)
     for key, item in result.items():
-        if not isinstance(key, str) or not key:
+        if not isinstance(key, str) or not key or not is_json_scalar(item):
             raise error_type(f"{context} must map non-empty strings to JSON scalar values")
-        if isinstance(item, bool) or isinstance(item, (str, int)):
-            continue
-        if isinstance(item, float) and math.isfinite(item):
-            continue
-        raise error_type(f"{context} must map non-empty strings to JSON scalar values")
     return result

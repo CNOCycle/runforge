@@ -18,7 +18,7 @@ from runforge.schemas.validation import (
 INPUT_MANIFEST_SCHEMA_VERSION = 1
 INPUT_MANIFEST_FILE = "input-manifest.json"
 INPUTS_DIRECTORY = "inputs"
-_INPUT_KINDS = frozenset({"copy", "json-template", "text-template"})
+INPUT_KINDS = frozenset({"copy", "json-template", "text-template"})
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -41,8 +41,8 @@ class PlannedInput:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "path", require_safe_relative_input_path(self.path, "input.path"))
-        if self.kind not in _INPUT_KINDS:
-            choices = ", ".join(sorted(_INPUT_KINDS))
+        if self.kind not in INPUT_KINDS:
+            choices = ", ".join(sorted(INPUT_KINDS))
             raise PlannedInputError(f"input.kind must be one of: {choices}")
         if not _SHA256_PATTERN.fullmatch(self.sha256):
             raise PlannedInputError("input.sha256 must be a lowercase SHA-256 digest")

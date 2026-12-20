@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -11,6 +10,7 @@ from typing import Any
 
 from runforge.infrastructure.json_store import load_json_object, save_json_object
 from runforge.infrastructure.storage import ExperimentDirectory
+from runforge.schemas.validation import is_json_scalar
 
 
 _MAXIMUM_MAPPING_FILES = 10_000
@@ -95,15 +95,10 @@ def _row_from_dict(row: object, parameters: tuple[str, ...]) -> MatrixMappingRow
     # not carry exactly those names would silently display null columns.
     if set(values) != set(parameters):
         raise ValueError(f"matrix mapping row {index} does not match the declared parameters")
-    unsupported = sorted(name for name, value in values.items() if not _is_matrix_scalar(value))
+    unsupported = sorted(name for name, value in values.items() if not is_json_scalar(value))
     if unsupported:
         raise ValueError(f"matrix mapping row {index} has a non-scalar value for {unsupported[0]!r}")
     return MatrixMappingRow(index=index, dir_name=dir_name, parameters=dict(values))
-
-
-def _is_matrix_scalar(value: object) -> bool:
-    """Report whether one value is a scalar the matrix planner can produce."""
-    return isinstance(value, str | int | bool) or (isinstance(value, float) and math.isfinite(value))
 
 
 def build_matrix_mapping(experiments: Sequence[Path]) -> MatrixMapping:

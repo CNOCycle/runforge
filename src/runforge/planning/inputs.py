@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
-import re
 from collections.abc import Mapping, Sequence
 from configparser import Error as ConfigParserError
 from configparser import RawConfigParser
@@ -15,12 +13,9 @@ from typing import Any
 
 import yaml
 
-from runforge.planning.text_templates import TextTemplateError, render_text_template
-from runforge.schemas.inputs import PlannedInputError, require_safe_relative_input_path
-
-
-_PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
-_INPUT_KINDS = frozenset({"copy", "json-template", "text-template"})
+from runforge.planning.text_templates import TextTemplateError, normalize_replacements, render_with_replacements
+from runforge.schemas.inputs import INPUT_KINDS, PlannedInputError, require_safe_relative_input_path
+from runforge.schemas.validation import PLACEHOLDER_PATTERN, JsonScalar, json_scalar_text
 
 
 class InputRenderingError(ValueError):
@@ -40,8 +35,8 @@ class InputTemplate:
             object.__setattr__(self, "path", require_safe_relative_input_path(self.path, "input template path"))
         except PlannedInputError as error:
             raise InputRenderingError(str(error)) from error
-        if self.kind not in _INPUT_KINDS:
-            choices = ", ".join(sorted(_INPUT_KINDS))
+        if self.kind not in INPUT_KINDS:
+            choices = ", ".join(sorted(INPUT_KINDS))
             raise InputRenderingError(f"input template kind must be one of: {choices}")
         if not isinstance(self.content, str):
             raise InputRenderingError("input template content must be UTF-8 text")
@@ -60,7 +55,7 @@ class RenderedInput:
             object.__setattr__(self, "path", require_safe_relative_input_path(self.path, "rendered input path"))
         except PlannedInputError as error:
             raise InputRenderingError(str(error)) from error
-        if self.kind not in _INPUT_KINDS:
+        if self.kind not in INPUT_KINDS:
             raise InputRenderingError("rendered input kind is not supported")
         if not isinstance(self.content, bytes):
             raise InputRenderingError("rendered input content must be bytes")
@@ -86,39 +81,24 @@ def render_input_templates(
     paths = tuple(entry.path for entry in entries)
     if len(set(paths)) != len(paths):
         raise InputRenderingError("input template paths must not contain duplicates")
-    normalized_replacements = _replacements(replacements)
+    normalized_replacements = normalize_replacements(
+        replacements,
+        label="input placeholder",
+        error_type=InputRenderingError,
+        value_description="JSON strings, numbers, or booleans",
+    )
     rendered = tuple(
         _render_template(entry, normalized_replacements) for entry in sorted(entries, key=lambda entry: entry.path)
     )
     return rendered
 
 
-def _replacements(values: Mapping[str, object]) -> dict[str, str | int | float | bool]:
-    if not isinstance(values, Mapping):
-        raise InputRenderingError("input placeholder values must be a mapping")
-    replacements: dict[str, str | int | float | bool] = {}
-    for key, value in values.items():
-        if not isinstance(key, str) or not key or not _PLACEHOLDER_PATTERN.fullmatch(f"{{{key}}}"):
-            raise InputRenderingError("input placeholder names must be non-empty brace-safe strings")
-        if isinstance(value, bool):
-            replacements[key] = value
-        elif isinstance(value, int):
-            replacements[key] = value
-        elif isinstance(value, float) and math.isfinite(value):
-            replacements[key] = value
-        elif isinstance(value, str):
-            replacements[key] = value
-        else:
-            raise InputRenderingError("input placeholder values must be JSON strings, numbers, or booleans")
-    return replacements
-
-
-def _render_template(template: InputTemplate, replacements: Mapping[str, str | int | float | bool]) -> RenderedInput:
+def _render_template(template: InputTemplate, replacements: Mapping[str, JsonScalar]) -> RenderedInput:
     if template.kind == "copy":
         return RenderedInput(path=template.path, kind=template.kind, content=template.content.encode("utf-8"))
     if template.kind == "text-template":
         try:
-            content = render_text_template(template.content, replacements)
+            content = render_with_replacements(template.content, replacements)
         except TextTemplateError as error:
             raise InputRenderingError(str(error)) from error
         _validate_text_template(template.path, content)
@@ -165,13 +145,13 @@ def _validate_text_template(path: str, content: str) -> None:
             raise InputRenderingError(f"INI template {path!r} is invalid: {error}") from error
 
 
-def _render_json(value: Any, replacements: Mapping[str, str | int | float | bool]) -> Any:
+def _render_json(value: Any, replacements: Mapping[str, JsonScalar]) -> Any:
     if isinstance(value, str):
-        match = _PLACEHOLDER_PATTERN.fullmatch(value)
+        match = PLACEHOLDER_PATTERN.fullmatch(value)
         if match is not None:
             return _replacement(match.group(1), replacements)
-        return _PLACEHOLDER_PATTERN.sub(
-            lambda placeholder: _replacement_text(placeholder.group(1), replacements),
+        return PLACEHOLDER_PATTERN.sub(
+            lambda placeholder: json_scalar_text(_replacement(placeholder.group(1), replacements)),
             value,
         )
     if isinstance(value, list):
@@ -181,15 +161,8 @@ def _render_json(value: Any, replacements: Mapping[str, str | int | float | bool
     return value
 
 
-def _replacement(key: str, replacements: Mapping[str, str | int | float | bool]) -> str | int | float | bool:
+def _replacement(key: str, replacements: Mapping[str, JsonScalar]) -> JsonScalar:
     try:
         return replacements[key]
     except KeyError as error:
         raise InputRenderingError(f"unknown input placeholder: {key}") from error
-
-
-def _replacement_text(key: str, replacements: Mapping[str, str | int | float | bool]) -> str:
-    value = _replacement(key, replacements)
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)

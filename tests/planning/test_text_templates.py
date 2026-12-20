@@ -21,3 +21,17 @@ def test_text_template_is_one_pass_and_rejects_unknown_or_non_scalar_values():
         render_text_template("value={MISSING}", {})
     with pytest.raises(TextTemplateError, match="strings, numbers, or booleans"):
         render_text_template("value={VALUES}", {"VALUES": [1]})
+
+
+@pytest.mark.parametrize(
+    "content, replacements, message",
+    [
+        (None, [], "text template content must be UTF-8 text"),
+        ("{VALUE}", [], "text placeholder values must be a mapping"),
+        ("{VALUE}", {"{VALUE}": 1}, "text placeholder names must be non-empty brace-safe strings"),
+        ("{VALUE}", {"VALUE": float("inf")}, "text placeholder values must be strings, numbers, or booleans"),
+    ],
+)
+def test_standalone_text_template_validates_arguments(content, replacements, message):
+    with pytest.raises(TextTemplateError, match=f"^{message}$"):
+        render_text_template(content, replacements)

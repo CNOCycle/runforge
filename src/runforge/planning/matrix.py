@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import itertools
-import math
 import re
 from collections.abc import Mapping, Sequence
 
-
-JsonScalar = str | int | float | bool
+from runforge.schemas.validation import JsonScalar, is_json_scalar, json_scalar_text
 
 
 _PARAMETER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -44,16 +42,12 @@ def expand_matrix(matrix: Mapping[str, Sequence[object]]) -> tuple[dict[str, Jso
 
 def parameter_text(value: JsonScalar) -> str:
     """Return the deterministic command-placeholder representation of one scalar."""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)
+    return json_scalar_text(value)
 
 
 def _parameter_value(value: object, key: str) -> JsonScalar:
-    if isinstance(value, bool) or isinstance(value, int) or isinstance(value, str):
+    if is_json_scalar(value):
         return value
     if isinstance(value, float):
-        if not math.isfinite(value):
-            raise MatrixError(f"Matrix parameter {key!r} contains a non-finite float")
-        return value
+        raise MatrixError(f"Matrix parameter {key!r} contains a non-finite float")
     raise MatrixError(f"Matrix parameter {key!r} values must be strings, numbers, or booleans")
