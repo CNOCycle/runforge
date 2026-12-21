@@ -95,8 +95,13 @@ def _resolve_root(root: Path) -> Path:
     source = Path(root).expanduser()
     try:
         resolved = source.resolve(strict=True)
-    except OSError as error:
-        raise DiscoveryError(f"Discovery root does not exist or cannot be resolved: {source}") from error
+    except (FileNotFoundError, NotADirectoryError) as error:
+        raise DiscoveryError(f"Discovery root does not exist: {source}") from error
+    except PermissionError as error:
+        raise DiscoveryError(f"Discovery root cannot be accessed: {source}: {error}") from error
+    except (OSError, RuntimeError) as error:
+        # Python 3.12 reports a symbolic link loop as RuntimeError.
+        raise DiscoveryError(f"Discovery root cannot be resolved: {source}: {error}") from error
     if not resolved.is_dir():
         raise DiscoveryError(f"Discovery root is not a directory: {resolved}")
     try:

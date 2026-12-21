@@ -106,13 +106,14 @@ def test_multiple_explicit_paths_and_mixed_overlapping_targets(groups, capsys):
     assert not any(_held(path) for group in plans.values() for path in group)
 
 
-@pytest.mark.parametrize("bad_path", ["*does-not-exist*", "missing-literal"])
+@pytest.mark.parametrize("bad_path", ["*does-not-exist*", "missing-literal", "missing-prefix/*"])
 def test_unmatched_or_missing_path_prevents_all_edits(groups, capsys, bad_path):
     _, plans = groups
     target = plans["baseline"][0]
-    assert main(["schedule", "--hold", str(target), str(target.parent / bad_path)]) == CLI_ERROR
+    unmatched = target.parent / bad_path
+    assert main(["schedule", "--hold", str(target), str(unmatched)]) == CLI_ERROR
     error = capsys.readouterr().err
-    assert ("No directories match pattern" if "*" in bad_path else "does not exist") in error
+    assert (f"No directories match pattern: {unmatched}" if "*" in bad_path else "does not exist") in error
     assert not any((path / "schedule.json").exists() for group in plans.values() for path in group)
 
 

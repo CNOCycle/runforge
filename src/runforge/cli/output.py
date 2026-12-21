@@ -272,8 +272,16 @@ def command_text(command: ExperimentCommand) -> str:
 
 
 def path_text(path: Path) -> str:
-    """Return an expanded absolute path for console summaries."""
-    return str(Path(path).expanduser().resolve())
+    """Return an expanded absolute path for console summaries.
+
+    A path that cannot be resolved, such as a symbolic link loop, is shown
+    unresolved; the command's own validation reports the problem.
+    """
+    expanded = Path(path).expanduser()
+    try:
+        return str(expanded.resolve())
+    except (OSError, RuntimeError):
+        return str(expanded.absolute())
 
 
 def boolean_text(value: bool) -> str:

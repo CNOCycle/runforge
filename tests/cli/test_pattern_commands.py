@@ -116,10 +116,53 @@ def test_forced_retry_accepts_a_pattern_and_keeps_its_directory_check(reports, c
 
 
 @pytest.mark.parametrize("command", [["discover"], ["run"], ["retry"], ["retry", "--force"]])
-def test_pattern_without_matches_exits_2_before_any_change(reports, capsys, command):
-    assert main([*command, str(reports / "**" / "*no-such-group*")]) == CLI_ERROR
-    assert "No directories match pattern" in capsys.readouterr().err
+@pytest.mark.parametrize("suffix", ["**/*no-such-group*", "missing-prefix/*"])
+def test_pattern_without_matches_exits_2_before_any_change(reports, capsys, command, suffix):
+    pattern = reports / suffix
+    assert main([*command, str(pattern)]) == CLI_ERROR
+    assert f"No directories match pattern: {pattern}" in capsys.readouterr().err
     _expect(_attempts(reports, capsys))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search any directory")
+@pytest.mark.parametrize("command", [["discover"], ["run"], ["retry"], ["retry", "--force"], ["schedule", "--hold"]])
+@pytest.mark.parametrize(
+    "argument, message",
+    [
+        ("blocked/*", "Could not scan directory {blocked}"),
+        ("blocked/experiment", "Discovery root cannot be accessed: {blocked}/experiment: [Errno 13]"),
+        ("c*/*", "Could not scan directory {listed}/experiment"),
+    ],
+)
+def test_path_below_an_unsearchable_directory_exits_2(tmp_path, capsys, command, argument, message):
+    blocked = tmp_path / "blocked"
+    listed = tmp_path / "c*"
+    for directory in (blocked, listed):
+        (directory / "experiment").mkdir(parents=True)
+    blocked.chmod(0)
+    listed.chmod(0o400)
+    try:
+        assert main([*command, str(tmp_path / argument)]) == CLI_ERROR
+    finally:
+        blocked.chmod(0o755)
+        listed.chmod(0o755)
+    assert message.format(blocked=blocked, listed=listed) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", [["discover"], ["run"], ["retry"], ["retry", "--force"], ["schedule", "--hold"]])
+@pytest.mark.parametrize(
+    "argument, message",
+    [
+        ("loop", "Discovery root cannot be resolved: {loop}: "),
+        ("loop/child", "Discovery root cannot be resolved: {loop}/child: "),
+        ("loop/*", "Could not scan directory {loop}: "),
+    ],
+)
+def test_path_through_a_symbolic_link_loop_exits_2(tmp_path, capsys, command, argument, message):
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    assert main([*command, str(tmp_path / argument)]) == CLI_ERROR
+    assert message.format(loop=loop) in capsys.readouterr().err
 
 
 def test_existing_literal_path_keeps_precedence_over_pattern_reading(tmp_path, capsys):

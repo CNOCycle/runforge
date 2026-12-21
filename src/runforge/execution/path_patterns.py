@@ -15,6 +15,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import stat
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
@@ -38,7 +39,7 @@ def expand_path_arguments(paths: tuple[Path, ...]) -> tuple[Path, ...]:
     selected = []
     for path in paths:
         expanded = path.expanduser()
-        if expanded.exists() or not has_wildcard(str(expanded)):
+        if not has_wildcard(str(expanded)) or _inspected_mode(expanded) is not None:
             selected.append(expanded)
             continue
         matches = expand_path_pattern(expanded)
@@ -58,6 +59,14 @@ def expand_path_pattern(pattern: Path) -> list[Path]:
     if parts.count("**") > 1:
         raise ValueError(f"At most one ** is supported in a path pattern: {pattern}")
     base, rest = _split_literal_prefix(parts)
+    try:
+        if not stat.S_ISDIR(base.stat().st_mode):
+            return []
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError:
+        # Keep the scan's diagnostic for a prefix that cannot be inspected.
+        pass
     return sorted(_match(base, rest, cache(_children)))
 
 
@@ -68,9 +77,26 @@ def _split_literal_prefix(parts: tuple[str, ...]) -> tuple[Path, tuple[str, ...]
     Wildcard characters in components after the first real wildcard are pattern syntax.
     """
     for index, part in enumerate(parts):
-        if part == "**" or (has_wildcard(part) and not Path(*parts[: index + 1]).is_dir()):
+        if part == "**" or (has_wildcard(part) and not _is_directory(Path(*parts[: index + 1]))):
             return (Path(*parts[:index]) if index else Path(".")), parts[index:]
     return Path(*parts), ()
+
+
+def _inspected_mode(path: Path) -> int | None:
+    """File mode of ``path``, or ``None`` when it is absent or cannot be inspected.
+
+    An inaccessible path counts as absent here: the directory scan that follows
+    reports the access error before any command acts.
+    """
+    try:
+        return path.stat().st_mode
+    except (OSError, ValueError):
+        return None
+
+
+def _is_directory(path: Path) -> bool:
+    mode = _inspected_mode(path)
+    return mode is not None and stat.S_ISDIR(mode)
 
 
 @cache
