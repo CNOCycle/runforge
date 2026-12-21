@@ -59,7 +59,7 @@ def test_cli_plans_and_runs_one_explicit_experiment(tmp_path, capsys):
     assert main(["run", "--stream-output", str(experiment)]) == 0
     output = capsys.readouterr().out
     assert re.search(
-        rf"^\[\d{{4}}-\d{{2}}-\d{{2}}T[^]]+Z\] Preparing experiment \[1/1\]: "
+        rf"^\[\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}:\d{{2}}:\d{{2}}\.\d{{3}}Z\] Preparing experiment \[1/1\]: "
         rf"{re.escape(str(experiment))}$",
         output,
         re.MULTILINE,

@@ -292,7 +292,7 @@ def print_effective_arguments(
 
 
 def _worker_print(message: str, *, file: object | None = None) -> None:
-    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     print(f"[{timestamp}] {message}", file=sys.stdout if file is None else file, flush=True)
 
 
