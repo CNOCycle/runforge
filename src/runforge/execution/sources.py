@@ -156,10 +156,10 @@ class VerifiedDirectoryPreparation(SourcePreparation[VerifiedDirectorySource]):
     def working_directory(self, experiment: ExperimentDirectory, source: VerifiedDirectorySource) -> Iterator[Path]:
         if not is_safe_directory(source.path):
             raise WorkerError(f"Verified-directory source is missing or not a directory: {source.path}")
+        manifest = _load_directory_source_manifest(experiment, source.tree_digest)
         _verify_directory_matches_manifest(
-            experiment,
             source.path,
-            source.tree_digest,
+            manifest,
             changed_message="Verified-directory source has changed since planning",
             scan_mode="reject-ignored",
         )
@@ -174,10 +174,10 @@ class DirectorySnapshotPreparation(SourcePreparation[DirectorySnapshotSource]):
         snapshot_dir = experiment.snapshot_source_directory
         if not is_safe_directory(snapshot_dir):
             raise WorkerError(f"Captured directory-snapshot source is missing: {snapshot_dir}")
+        manifest = _load_directory_source_manifest(experiment, source.tree_digest)
         _verify_directory_matches_manifest(
-            experiment,
             snapshot_dir,
-            source.tree_digest,
+            manifest,
             changed_message="Captured directory-snapshot source has changed since planning",
         )
         _remove_leftover_workspace(experiment)
@@ -189,9 +189,8 @@ class DirectorySnapshotPreparation(SourcePreparation[DirectorySnapshotSource]):
                 raise WorkerError(f"Could not materialize captured directory-snapshot source: {error}") from error
             # Verify again after materialization: the copy is what actually runs.
             _verify_directory_matches_manifest(
-                experiment,
                 workspace,
-                source.tree_digest,
+                manifest,
                 changed_message="Materialized directory-snapshot source does not match its manifest",
                 scan_mode="complete",
             )
@@ -217,14 +216,12 @@ def preparation_for(source: object) -> SourcePreparation:
 
 
 def _verify_directory_matches_manifest(
-    experiment: ExperimentDirectory,
     directory: Path,
-    tree_digest: str,
+    manifest: DirectorySourceManifest,
     *,
     changed_message: str,
     scan_mode: Literal["ignored", "complete", "reject-ignored"] = "ignored",
 ) -> None:
-    manifest = _load_directory_source_manifest(experiment, tree_digest)
     try:
         scan = scan_directory(
             directory,
@@ -237,7 +234,7 @@ def _verify_directory_matches_manifest(
     actual = {entry.path: entry for entry in scan.files}
     _require_matching_source_paths(expected, actual)
     _require_matching_source_entries(expected, actual)
-    if scan.tree_digest != tree_digest:
+    if scan.tree_digest != manifest.tree_digest:
         raise WorkerError(changed_message)
 
 
