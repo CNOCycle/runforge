@@ -145,6 +145,10 @@ def test_matrix_reports_an_unusable_output_directory(paths, tmp_path, capsys):
             ["plan", *VERIFIED, "--source-path", "{plain}", "--out-dir", "{blocked}/inner"],
             "Could not create output directory {blocked}/inner/verified: ",
         ),
+        (
+            ["plan", "--source-path", "{repository}", "--out-dir", "{out}", "--input-tree", "{blocked}/inner"],
+            "Input tree cannot be accessed: {blocked}/inner: ",
+        ),
     ],
 )
 def test_plan_reports_a_path_below_an_unsearchable_directory(paths, tmp_path, capsys, template, message):
@@ -190,3 +194,40 @@ def test_plan_reports_an_unsearchable_band_directory(paths, capsys):
         )
     finally:
         band.chmod(0o700)
+
+
+@unsearchable
+def test_plan_refuses_an_input_tree_with_an_unreadable_directory(paths, tmp_path, capsys):
+    tree = tmp_path / "tree"
+    (tree / "hidden").mkdir(parents=True)
+    (tree / "visible.txt").write_text("a\n")
+    (tree / "hidden" / "skipped.txt").write_text("b\n")
+    (tree / "hidden").chmod(0)
+    arguments = ["plan", "--source-path", str(paths["repository"]), "--out-dir", str(paths["out"])]
+    try:
+        _expect_error(
+            capsys,
+            [*arguments, "--input-tree", str(tree), *COMMAND],
+            f"Could not read input tree directory {tree / 'hidden'}: ",
+            paths["out"],
+        )
+    finally:
+        (tree / "hidden").chmod(0o700)
+
+
+@unsearchable
+def test_plan_reports_an_input_tree_entry_it_cannot_inspect(paths, tmp_path, capsys):
+    tree = tmp_path / "tree"
+    (tree / "listed").mkdir(parents=True)
+    (tree / "listed" / "data.txt").write_text("a\n")
+    (tree / "listed").chmod(0o400)
+    arguments = ["plan", "--source-path", str(paths["repository"]), "--out-dir", str(paths["out"])]
+    try:
+        _expect_error(
+            capsys,
+            [*arguments, "--input-tree", str(tree), *COMMAND],
+            "Could not inspect input tree entry listed/data.txt: ",
+            paths["out"],
+        )
+    finally:
+        (tree / "listed").chmod(0o700)

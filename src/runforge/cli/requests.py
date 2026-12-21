@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import stat
 from pathlib import Path
 
 from runforge.infrastructure.json_store import load_json_object
@@ -89,21 +91,49 @@ def _environment(path: Path | None) -> dict[str, str]:
     return environment
 
 
+def _require_input_tree_root(root: Path) -> None:
+    try:
+        safe = is_safe_directory(root)
+    except OSError as error:
+        raise PlanningError(f"Input tree cannot be accessed: {root}: {error}") from error
+    if not safe:
+        raise PlanningError(f"Input tree must be a non-symlink directory: {root}")
+
+
+def _input_tree_entries(root: Path) -> list[Path]:
+    """List every entry below root in sorted order, failing on any unreadable directory.
+
+    A silently skipped directory would publish an incomplete input tree.
+    """
+
+    def fail(error: OSError) -> None:
+        raise PlanningError(f"Could not read input tree directory {error.filename}: {error}") from error
+
+    entries: list[Path] = []
+    for directory, directories, files in os.walk(root, onerror=fail):
+        base = Path(directory)
+        entries.extend(base / name for name in (*directories, *files))
+    return sorted(entries)
+
+
 def _input_templates(root: Path | None) -> tuple[InputTemplate, ...]:
     """Capture one safe UTF-8 configuration tree for immutable plan publication."""
     if root is None:
         return ()
     root = root.expanduser()
-    if not is_safe_directory(root):
-        raise PlanningError(f"Input tree must be a non-symlink directory: {root}")
+    _require_input_tree_root(root)
     templates: list[InputTemplate] = []
-    for path in sorted(root.rglob("*")):
+    for path in _input_tree_entries(root):
         relative = path.relative_to(root).as_posix()
-        if path.is_symlink():
+        try:
+            mode = path.lstat().st_mode
+        except OSError as error:
+            raise PlanningError(f"Could not inspect input tree entry {relative}: {error}") from error
+        if stat.S_ISLNK(mode):
             raise PlanningError(f"Input tree must not contain symbolic links: {relative}")
-        if path.is_dir():
+        if stat.S_ISDIR(mode):
             continue
-        if not path.is_file():
+        if not stat.S_ISREG(mode):
             raise PlanningError(f"Input tree contains a non-regular file: {relative}")
         try:
             content = path.read_text(encoding="utf-8")
