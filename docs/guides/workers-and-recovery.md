@@ -378,6 +378,9 @@ stale-after-claim skips, held plans, quota-deferred candidates, and invalid
 metadata. Held work is distinct from quota deferral. Counts reflect observed
 selection state; reaching the quota does not force a final discovery pass.
 
+Each worker progress line starts with its UTC time in milliseconds, such as
+`[2026-12-21T09:30:00.123Z]`.
+
 Batch exit codes are 0 for no selected failure (including only skips), 1 for a
 selected failure, and 2 for invalid metadata or CLI/domain errors. Invalid
 metadata takes precedence over command failure. Individual child codes are

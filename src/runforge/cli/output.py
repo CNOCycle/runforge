@@ -81,8 +81,9 @@ def print_discovery(result: DiscoveryResult, *, stale_cutoff: datetime | None = 
     else:
         print("No experiments found.")
 
+    sys.stdout.flush()
     for diagnostic in result.diagnostics:
-        print(f"invalid | path={diagnostic.path} | error={diagnostic.message}", file=sys.stderr)
+        print(f"invalid | path={diagnostic.path} | error={diagnostic.message}", file=sys.stderr, flush=True)
 
     counts = Counter(experiment.status.state for experiment in result.experiments)
     print("Summary:")
@@ -271,8 +272,16 @@ def command_text(command: ExperimentCommand) -> str:
 
 
 def path_text(path: Path) -> str:
-    """Return an expanded absolute path for console summaries."""
-    return str(Path(path).expanduser().resolve())
+    """Return an expanded absolute path for console summaries.
+
+    A path that cannot be resolved, such as a symbolic link loop, is shown
+    unresolved; the command's own validation reports the problem.
+    """
+    expanded = Path(path).expanduser()
+    try:
+        return str(expanded.resolve())
+    except (OSError, RuntimeError):
+        return str(expanded.absolute())
 
 
 def boolean_text(value: bool) -> str:
@@ -287,10 +296,11 @@ def print_effective_arguments(
     print(f"RunForge {subcommand} effective arguments:")
     for label, value in rows:
         print(f"  {label}: {value}")
+    sys.stdout.flush()
 
 
 def _worker_print(message: str, *, file: object | None = None) -> None:
-    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     print(f"[{timestamp}] {message}", file=sys.stdout if file is None else file, flush=True)
 
 

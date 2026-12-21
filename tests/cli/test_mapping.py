@@ -129,3 +129,14 @@ def test_mapping_rejects_unreadable_artifacts_cleanly(tmp_path, capsys, content,
     assert main(["mapping", str(artifact)]) == CLI_ERROR_EXIT
 
     assert match in capsys.readouterr().err
+
+
+def test_mapping_reports_a_symbolic_link_loop_without_a_traceback(tmp_path, capsys):
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+
+    assert main(["mapping", str(loop)]) == CLI_ERROR_EXIT
+
+    captured = capsys.readouterr()
+    assert f"  artifact: {loop}" in captured.out
+    assert f"error: Could not read JSON object {loop}: " in captured.err

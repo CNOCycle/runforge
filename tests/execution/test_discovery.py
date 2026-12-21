@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -131,14 +132,42 @@ def test_discovery_does_not_modify_experiment_metadata(tmp_path):
     assert {name: (experiment / name).read_bytes() for name in ("config.json", "status.json")} == before
 
 
-@pytest.mark.parametrize("root_kind", ["missing", "file"])
-def test_discovery_rejects_an_invalid_root(tmp_path, root_kind):
+@pytest.mark.parametrize(
+    "root_kind, message",
+    [
+        ("missing", "Discovery root does not exist: {root}"),
+        ("below a file", "Discovery root does not exist: {root}"),
+        ("file", "Discovery root is not a directory: {root}"),
+        ("symlink loop", "Discovery root cannot be resolved: {root}: "),
+    ],
+)
+def test_discovery_rejects_an_invalid_root(tmp_path, root_kind, message):
     root = tmp_path / root_kind
     if root_kind == "file":
         root.write_text("not a directory\n", encoding="utf-8")
+    elif root_kind == "below a file":
+        (tmp_path / "file").write_text("not a directory\n", encoding="utf-8")
+        root = tmp_path / "file" / "child"
+    elif root_kind == "symlink loop":
+        root.symlink_to(root)
 
-    with pytest.raises(DiscoveryError, match="Discovery root"):
+    with pytest.raises(DiscoveryError) as raised:
         discover_experiments(root)
+    assert str(raised.value).startswith(message.format(root=root))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search any directory")
+def test_discovery_reports_a_root_below_an_unsearchable_directory_as_inaccessible(tmp_path):
+    blocked = tmp_path / "blocked"
+    root = blocked / "experiment"
+    root.mkdir(parents=True)
+    blocked.chmod(0)
+    try:
+        with pytest.raises(DiscoveryError) as raised:
+            discover_experiments(root)
+    finally:
+        blocked.chmod(0o755)
+    assert str(raised.value).startswith(f"Discovery root cannot be accessed: {root}: [Errno 13] Permission denied")
 
 
 @pytest.mark.parametrize("payload", ["inputs", "artifacts", "source"])

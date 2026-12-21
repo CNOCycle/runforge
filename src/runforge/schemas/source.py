@@ -29,11 +29,10 @@ class PinnedGitSource:
     patch: Path | None = None
 
     def __post_init__(self) -> None:
-        repository = Path(self.repository).expanduser().resolve()
-        object.__setattr__(self, "repository", repository)
+        object.__setattr__(self, "repository", _resolved(self.repository, "repository"))
         require_text(self.commit, "commit", SourceMetadataError)
         if self.patch is not None:
-            object.__setattr__(self, "patch", Path(self.patch).expanduser().resolve())
+            object.__setattr__(self, "patch", _resolved(self.patch, "patch"))
 
     def to_dict(self) -> dict[str, Any]:
         """Return the documented caller-facing pinned-source descriptor."""
@@ -64,6 +63,15 @@ class PinnedGitSource:
             commit=require_text(data["commit"], "commit", SourceMetadataError),
             patch=patch,
         )
+
+
+def _resolved(path: Path, label: str) -> Path:
+    expanded = Path(path).expanduser()
+    try:
+        return expanded.resolve()
+    except (OSError, RuntimeError) as error:
+        # Python 3.12 reports a symbolic link loop as RuntimeError.
+        raise SourceMetadataError(f"Pinned Git {label} cannot be resolved: {expanded}: {error}") from error
 
 
 @dataclass(frozen=True)

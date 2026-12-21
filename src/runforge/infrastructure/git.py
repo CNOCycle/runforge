@@ -40,8 +40,16 @@ class GitRepository:
     @classmethod
     def locate(cls, path: Path) -> GitRepository:
         """Find the Git repository containing *path* without consulting HEAD."""
-        requested_path = Path(path).expanduser().resolve()
-        if not requested_path.exists():
+        expanded = Path(path).expanduser()
+        try:
+            requested_path = expanded.resolve()
+            exists = requested_path.exists()
+        except PermissionError as error:
+            raise GitOperationError(f"Git source path cannot be accessed: {expanded}: {error}") from error
+        except (OSError, RuntimeError) as error:
+            # Python 3.12 reports a symbolic link loop as RuntimeError.
+            raise GitOperationError(f"Git source path cannot be resolved: {expanded}: {error}") from error
+        if not exists:
             raise GitOperationError(f"Git source path does not exist: {requested_path}")
         root = cls._text_at(requested_path, ["rev-parse", "--show-toplevel"], "find Git repository")
         return cls(Path(root).resolve())

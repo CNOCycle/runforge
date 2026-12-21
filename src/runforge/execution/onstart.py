@@ -36,7 +36,10 @@ class ReportRootLock:
         """Take the lock or raise ClaimError when another onstart holds it."""
         if fcntl is None:
             raise ClaimError("runforge onstart needs fcntl file locking, which this platform lacks")
-        descriptor = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            descriptor = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as error:
+            raise ClaimError(f"Could not open the onstart lock {self._path}: {error}") from error
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

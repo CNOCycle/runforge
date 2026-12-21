@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+from collections import Counter
+from pathlib import Path
 
 import pytest
 
 from runforge.cli import main
+from runforge.execution.path_patterns import expand_path_pattern
 from tests.support import create_git_repository
 
 
@@ -46,6 +50,31 @@ def _expect(attempts, **expected):
         name: [expected.get(name, 0)] for name in GROUPS
     }
     assert all(len(values) == GROUP_SIZE for values in attempts.values())
+
+
+def test_globstar_scans_each_directory_once_and_refreshes_on_next_expansion(tmp_path, monkeypatch):
+    group = tmp_path / "group"
+    experiment = group / "baseline"
+    (experiment / "outputs").mkdir(parents=True)
+    (experiment / "config.json").write_text("{}")
+    (experiment / "cmd.sh").write_text("")
+    scans = Counter()
+    scandir = os.scandir
+
+    def count_scan(path):
+        scans[Path(path)] += 1
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", count_scan)
+    pattern = tmp_path / "**" / "*base*"
+    assert expand_path_pattern(pattern) == [experiment]
+    assert scans == {tmp_path: 1, group: 1, experiment: 1}
+
+    added = group / "new-baseline"
+    added.mkdir()
+    scans.clear()
+    assert expand_path_pattern(pattern) == [experiment, added]
+    assert scans == {tmp_path: 1, group: 1, experiment: 1, added: 1}
 
 
 def test_discover_pattern_lists_only_the_matching_group(reports, capsys):
@@ -87,10 +116,53 @@ def test_forced_retry_accepts_a_pattern_and_keeps_its_directory_check(reports, c
 
 
 @pytest.mark.parametrize("command", [["discover"], ["run"], ["retry"], ["retry", "--force"]])
-def test_pattern_without_matches_exits_2_before_any_change(reports, capsys, command):
-    assert main([*command, str(reports / "**" / "*no-such-group*")]) == CLI_ERROR
-    assert "No directories match pattern" in capsys.readouterr().err
+@pytest.mark.parametrize("suffix", ["**/*no-such-group*", "missing-prefix/*"])
+def test_pattern_without_matches_exits_2_before_any_change(reports, capsys, command, suffix):
+    pattern = reports / suffix
+    assert main([*command, str(pattern)]) == CLI_ERROR
+    assert f"No directories match pattern: {pattern}" in capsys.readouterr().err
     _expect(_attempts(reports, capsys))
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search any directory")
+@pytest.mark.parametrize("command", [["discover"], ["run"], ["retry"], ["retry", "--force"], ["schedule", "--hold"]])
+@pytest.mark.parametrize(
+    "argument, message",
+    [
+        ("blocked/*", "Could not scan directory {blocked}"),
+        ("blocked/experiment", "Discovery root cannot be accessed: {blocked}/experiment: [Errno 13]"),
+        ("c*/*", "Could not scan directory {listed}/experiment"),
+    ],
+)
+def test_path_below_an_unsearchable_directory_exits_2(tmp_path, capsys, command, argument, message):
+    blocked = tmp_path / "blocked"
+    listed = tmp_path / "c*"
+    for directory in (blocked, listed):
+        (directory / "experiment").mkdir(parents=True)
+    blocked.chmod(0)
+    listed.chmod(0o400)
+    try:
+        assert main([*command, str(tmp_path / argument)]) == CLI_ERROR
+    finally:
+        blocked.chmod(0o755)
+        listed.chmod(0o755)
+    assert message.format(blocked=blocked, listed=listed) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", [["discover"], ["run"], ["retry"], ["retry", "--force"], ["schedule", "--hold"]])
+@pytest.mark.parametrize(
+    "argument, message",
+    [
+        ("loop", "Discovery root cannot be resolved: {loop}: "),
+        ("loop/child", "Discovery root cannot be resolved: {loop}/child: "),
+        ("loop/*", "Could not scan directory {loop}: "),
+    ],
+)
+def test_path_through_a_symbolic_link_loop_exits_2(tmp_path, capsys, command, argument, message):
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    assert main([*command, str(tmp_path / argument)]) == CLI_ERROR
+    assert message.format(loop=loop) in capsys.readouterr().err
 
 
 def test_existing_literal_path_keeps_precedence_over_pattern_reading(tmp_path, capsys):
