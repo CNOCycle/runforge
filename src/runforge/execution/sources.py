@@ -204,20 +204,16 @@ class DirectorySnapshotPreparation(SourcePreparation[DirectorySnapshotSource]):
 _PREPARATIONS: tuple[tuple[type, SourcePreparation], ...] = (
     (VerifiedDirectorySource, VerifiedDirectoryPreparation()),
     (DirectorySnapshotSource, DirectorySnapshotPreparation()),
+    (GitSource, GitWorktreePreparation()),
 )
-_GIT_PREPARATION = GitWorktreePreparation()
 
 
 def preparation_for(source: object) -> SourcePreparation:
-    """Select the preparation for one recorded source kind.
-
-    Non-Git sources are matched explicitly so they can never fall through to
-    Git repository operations.
-    """
+    """Select a preparation strategy for a supported source type."""
     for source_type, preparation in _PREPARATIONS:
         if isinstance(source, source_type):
             return preparation
-    return _GIT_PREPARATION
+    raise WorkerError(f"Unsupported source type: {type(source).__name__}")
 
 
 def _verify_directory_matches_manifest(

@@ -10,6 +10,26 @@ import runforge.execution.sources as sources_module
 from runforge.execution.errors import WorkerError
 from runforge.infrastructure.git import GitOperationError, WorktreeRegistration
 from runforge.infrastructure.storage import ExperimentDirectory
+from runforge.schemas.directory_source import DirectorySnapshotSource, VerifiedDirectorySource
+from runforge.schemas.source import GitSource
+
+
+def test_supported_sources_select_their_own_preparation(tmp_path):
+    cases = (
+        (GitSource(repository=tmp_path, commit="a" * 40, branch="main"), sources_module.GitWorktreePreparation),
+        (VerifiedDirectorySource(path=tmp_path, tree_digest="a" * 64), sources_module.VerifiedDirectoryPreparation),
+        (
+            DirectorySnapshotSource(original_path=tmp_path, tree_digest="a" * 64),
+            sources_module.DirectorySnapshotPreparation,
+        ),
+    )
+    for source, preparation in cases:
+        assert isinstance(sources_module.preparation_for(source), preparation)
+
+
+def test_unregistered_source_raises_a_worker_error_at_dispatch():
+    with pytest.raises(WorkerError, match="^Unsupported source type: object$"):
+        sources_module.preparation_for(object())
 
 
 class _Repository:
