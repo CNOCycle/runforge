@@ -15,10 +15,11 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 
-from runforge.execution.discovery import DiscoveryError, is_experiment_boundary
+from runforge.execution.discovery import DiscoveryError, is_experiment_boundary_from_names
 
 
 WILDCARD_CHARACTERS = "*?["
@@ -57,7 +58,7 @@ def expand_path_pattern(pattern: Path) -> list[Path]:
     if parts.count("**") > 1:
         raise ValueError(f"At most one ** is supported in a path pattern: {pattern}")
     base, rest = _split_literal_prefix(parts)
-    return sorted(_match(base, rest))
+    return sorted(_match(base, rest, cache(_children)))
 
 
 def _split_literal_prefix(parts: tuple[str, ...]) -> tuple[Path, tuple[str, ...]]:
@@ -79,32 +80,39 @@ def _component(part: str) -> re.Pattern[str]:
 
 def _children(directory: Path) -> list[Path]:
     """Subdirectories discovery would descend into."""
-    if is_experiment_boundary(directory):
-        return []
     try:
-        with os.scandir(directory) as entries:
-            return sorted(
-                directory / entry.name
-                for entry in entries
-                if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
-            )
+        with os.scandir(directory) as scan:
+            entries = list(scan)
+        try:
+            names = {entry.name for entry in entries if not entry.is_dir()}
+        except OSError:
+            # A symlink target can fail inspection even when listing children succeeds.
+            pass
+        else:
+            if is_experiment_boundary_from_names(directory, names):
+                return []
+        return sorted(
+            directory / entry.name
+            for entry in entries
+            if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
+        )
     except OSError as error:
         raise DiscoveryError(f"Could not scan directory {directory}: {error}") from error
 
 
-def _match(directory: Path, parts: tuple[str, ...]) -> set[Path]:
-    children = _children(directory)
+def _match(directory: Path, parts: tuple[str, ...], read_children: Callable[[Path], list[Path]]) -> set[Path]:
+    children = read_children(directory)
     if not parts:
         return {directory}
     part, rest = parts[0], parts[1:]
     if part == "**":
-        found = _match(directory, rest)
+        found = _match(directory, rest, read_children)
         for child in children:
-            found |= _match(child, parts)
+            found |= _match(child, parts, read_children)
         return found
     matches = _component(part).match
     found = set()
     for child in children:
         if matches(child.name):
-            found |= _match(child, rest)
+            found |= _match(child, rest, read_children)
     return found

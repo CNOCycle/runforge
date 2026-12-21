@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+from collections import Counter
+from pathlib import Path
 
 import pytest
 
 from runforge.cli import main
+from runforge.execution.path_patterns import expand_path_pattern
 from tests.support import create_git_repository
 
 
@@ -46,6 +50,31 @@ def _expect(attempts, **expected):
         name: [expected.get(name, 0)] for name in GROUPS
     }
     assert all(len(values) == GROUP_SIZE for values in attempts.values())
+
+
+def test_globstar_scans_each_directory_once_and_refreshes_on_next_expansion(tmp_path, monkeypatch):
+    group = tmp_path / "group"
+    experiment = group / "baseline"
+    (experiment / "outputs").mkdir(parents=True)
+    (experiment / "config.json").write_text("{}")
+    (experiment / "cmd.sh").write_text("")
+    scans = Counter()
+    scandir = os.scandir
+
+    def count_scan(path):
+        scans[Path(path)] += 1
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", count_scan)
+    pattern = tmp_path / "**" / "*base*"
+    assert expand_path_pattern(pattern) == [experiment]
+    assert scans == {tmp_path: 1, group: 1, experiment: 1}
+
+    added = group / "new-baseline"
+    added.mkdir()
+    scans.clear()
+    assert expand_path_pattern(pattern) == [experiment, added]
+    assert scans == {tmp_path: 1, group: 1, experiment: 1, added: 1}
 
 
 def test_discover_pattern_lists_only_the_matching_group(reports, capsys):

@@ -151,6 +151,11 @@ def is_experiment_boundary(path: Path) -> bool:
             names = {entry.name for entry in entries if not entry.is_dir()}
     except OSError:
         return False
+    return is_experiment_boundary_from_names(path, names)
+
+
+def is_experiment_boundary_from_names(path: Path, names: set[str]) -> bool:
+    """Check an experiment boundary using file names from an existing scan."""
     return _inspect_experiment_boundary(path, names)[0]
 
 
