@@ -197,10 +197,10 @@ class ExperimentConfiguration:
             experiment_id=require_text(data["experiment_id"], "experiment_id", ExperimentSchemaError),
             name=require_text(data["name"], "name", ExperimentSchemaError),
             command=ExperimentCommand.from_dict(data["command"]),
-            environment=require_string_mapping(data["environment"], "environment", ExperimentSchemaError),
+            environment=data["environment"],
             source=_decode_source(data["source"]),
             created_at=require_text(data["created_at"], "created_at", ExperimentSchemaError),
-            parameters=require_json_scalar_mapping(data["parameters"], "parameters", ExperimentSchemaError),
+            parameters=data["parameters"],
         )
 
 

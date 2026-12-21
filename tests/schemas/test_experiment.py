@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 
+import runforge.schemas.experiment as experiment_schema
 from runforge.schemas.experiment import (
     ExperimentCommand,
     ExperimentConfiguration,
@@ -52,6 +54,50 @@ def test_configuration_records_matrix_parameters(tmp_path):
     assert payload["schema_version"] == CONFIGURATION_SCHEMA_VERSION
     assert payload["parameters"] == {"LR": 0.01, "SEED": 2, "AMP": False}
     assert ExperimentConfiguration.from_dict(payload) == configuration
+
+
+def test_configuration_validates_and_copies_each_mapping_once_when_decoding(tmp_path):
+    configuration = _configuration(tmp_path, ExperimentCommand.argv(("python", "train.py")))
+    environment = {"RUN_MODE": "original"}
+    parameters = {"SEED": 2}
+    payload = {**configuration.to_dict(), "environment": environment, "parameters": parameters}
+
+    with (
+        patch.object(
+            experiment_schema, "require_string_mapping", wraps=experiment_schema.require_string_mapping
+        ) as require_environment,
+        patch.object(
+            experiment_schema, "require_json_scalar_mapping", wraps=experiment_schema.require_json_scalar_mapping
+        ) as require_parameters,
+    ):
+        decoded = ExperimentConfiguration.from_dict(payload)
+
+    direct = replace(configuration, environment=environment, parameters=parameters)
+    require_environment.assert_called_once_with(environment, "environment", ExperimentSchemaError)
+    require_parameters.assert_called_once_with(parameters, "parameters", ExperimentSchemaError)
+    assert decoded.to_dict() == payload
+
+    environment["RUN_MODE"] = "changed"
+    parameters["SEED"] = 3
+
+    assert decoded == direct
+    assert decoded.environment == {"RUN_MODE": "original"}
+    assert decoded.parameters == {"SEED": 2}
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("environment", {"FLAG": True}, "environment must map non-empty strings to strings"),
+        ("parameters", {"SEED": []}, "parameters must map non-empty strings to JSON scalar values"),
+    ],
+)
+def test_invalid_configuration_mappings_keep_their_field_errors(tmp_path, field, value, message):
+    configuration = _configuration(tmp_path, ExperimentCommand.argv(("python", "train.py")))
+    with pytest.raises(ExperimentSchemaError, match=message):
+        replace(configuration, **{field: value})
+    with pytest.raises(ExperimentSchemaError, match=message):
+        ExperimentConfiguration.from_dict({**configuration.to_dict(), field: value})
 
 
 @pytest.mark.parametrize("version", [1, 2])
