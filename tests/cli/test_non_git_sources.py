@@ -6,6 +6,8 @@ import shutil
 import sys
 from pathlib import Path
 
+import pytest
+
 from runforge.cli import main
 from runforge.infrastructure.json_store import load_json_object, save_json_object
 from runforge.schemas.experiment import ExperimentConfiguration
@@ -139,19 +141,20 @@ def test_cli_creates_a_verified_directory_matrix(tmp_path, capsys):
     assert len({experiment.name for experiment in experiments}) == MATRIX_PLAN_COUNT
 
 
-def test_discover_cli_lists_non_git_sourced_experiments(tmp_path, capsys):
-    verified_source = _source(tmp_path, "print('ran')\n")
+@pytest.mark.parametrize(("mode", "label"), [("verified-directory", "verified"), ("directory-snapshot", "snapshot")])
+def test_discover_cli_lists_non_git_sourced_experiments(tmp_path, capsys, mode, label):
+    source = _source(tmp_path, "print('ran')\n")
     reports = tmp_path / "reports"
     assert (
         main(
             [
                 "plan",
                 "--name",
-                "verified",
+                label,
                 "--source-mode",
-                "verified-directory",
+                mode,
                 "--source-path",
-                str(verified_source),
+                str(source),
                 "--out-dir",
                 str(reports),
                 "--",
@@ -166,7 +169,7 @@ def test_discover_cli_lists_non_git_sourced_experiments(tmp_path, capsys):
     assert main(["discover", str(reports)]) == 0
 
     output = capsys.readouterr().out
-    assert "source=verified@" in output
+    assert f"source={label}@" in output
     assert "invalid: 0" in output
 
 

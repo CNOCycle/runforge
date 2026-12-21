@@ -13,7 +13,7 @@ import runforge.execution.worker as worker_module
 from runforge.execution.retry import prepare_retries
 from runforge.execution.worker import BatchRequest, WorkerError, WorkerProgressEvent, execute_paths, run_experiment
 from runforge.infrastructure.claims import ClaimError, release_claim, try_acquire_claim
-from runforge.infrastructure.json_store import load_json_object
+from runforge.infrastructure.json_store import load_json_object, save_json_object
 from runforge.infrastructure.storage import ExperimentDirectory
 from runforge.planning.inputs import InputTemplate
 from runforge.planning.planner import PlanRequest, plan_experiment
@@ -670,7 +670,7 @@ def test_worker_rechecks_materialized_snapshot_before_execution(tmp_path, monkey
     assert status.state == "failed"
 
 
-def test_worker_executes_directory_snapshot_source_from_isolated_workspace(tmp_path):
+def test_worker_executes_directory_snapshot_source_from_isolated_workspace(tmp_path, monkeypatch):
     source = _verified_directory_source(
         tmp_path,
         (
@@ -691,8 +691,17 @@ def test_worker_executes_directory_snapshot_source_from_isolated_workspace(tmp_p
         )
     )
     shutil.rmtree(source)
+    manifest_reads = []
+    load_manifest = ExperimentDirectory.load_directory_source_manifest
+
+    def record_manifest_read(layout):
+        manifest_reads.append(layout.directory_source_manifest_file)
+        return load_manifest(layout)
+
+    monkeypatch.setattr(ExperimentDirectory, "load_directory_source_manifest", record_manifest_read)
 
     assert run_experiment(experiment) == 0
+    assert manifest_reads == [ExperimentDirectory.resolve(experiment).directory_source_manifest_file]
 
     status = ExperimentStatus.from_dict(load_json_object(experiment / "status.json"))
     workspace = Path((experiment / "artifacts" / "cwd.txt").read_text(encoding="utf-8"))
@@ -715,6 +724,22 @@ def _snapshot_experiment(tmp_path: Path, name: str, script: str = CWD_SCRIPT) ->
             directory_source_mode="directory-snapshot",
         )
     )
+
+
+def test_worker_rejects_an_invalid_snapshot_manifest_before_materialization(tmp_path):
+    experiment = ExperimentDirectory.resolve(_snapshot_experiment(tmp_path, "invalid-manifest"))
+    manifest_file = experiment.directory_source_manifest_file
+    manifest = load_json_object(manifest_file)
+    manifest["tree_digest"] = "invalid"
+    save_json_object(manifest_file, manifest)
+
+    with pytest.raises(WorkerError, match="source manifest tree_digest must be a lowercase SHA-256 digest"):
+        run_experiment(experiment.root)
+
+    status = experiment.load_status()
+    assert status.state == "failed"
+    assert status.attempt == 0
+    assert not experiment.workspace.exists()
 
 
 def test_worker_removes_the_snapshot_workdir_after_a_failing_command(tmp_path):

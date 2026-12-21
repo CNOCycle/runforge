@@ -6,13 +6,15 @@ import os
 import socket
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from runforge.cli import main
+from runforge.cli.output import _source_identity_text
 from runforge.infrastructure.claims import ExperimentClaim
 from runforge.infrastructure.clock import utc_now
-from runforge.infrastructure.json_store import save_json_object
+from runforge.infrastructure.json_store import load_json_object, save_json_object
 from runforge.infrastructure.storage import ExperimentDirectory
 from runforge.planning.planner import PlanRequest, plan_experiment
 from runforge.schemas.experiment import ExperimentCommand, ExperimentConfiguration, ExperimentStatus
@@ -139,6 +141,28 @@ def test_discover_cli_lists_valid_plans_and_reports_invalid_candidates(tmp_path,
     )
     assert "  invalid: 1" in captured.out
     assert captured.err == f"invalid | path={invalid.resolve()} | error=missing status.json\n"
+
+
+def test_discovery_source_formatter_fails_on_an_unsupported_type():
+    with pytest.raises(AssertionError, match="Unsupported discovery source type: object"):
+        _source_identity_text(SimpleNamespace(source=object()))
+
+
+def test_discover_cli_reports_an_unsupported_persisted_source_kind(tmp_path, capsys):
+    experiment = tmp_path / "reports" / "invalid"
+    _experiment(experiment, name="invalid source")
+    config_file = experiment / "config.json"
+    configuration = load_json_object(config_file)
+    configuration["source"]["kind"] = "future_kind"
+    save_json_object(config_file, configuration)
+
+    assert main(["discover", str(experiment.parent)]) == CLI_ERROR_EXIT
+
+    captured = capsys.readouterr()
+    assert "  invalid: 1" in captured.out
+    assert captured.err == (
+        f"invalid | path={experiment.resolve()} | error=Unsupported experiment source kind: 'future_kind'\n"
+    )
 
 
 def test_discover_cli_rejects_a_missing_root(tmp_path, capsys):
