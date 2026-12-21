@@ -103,7 +103,7 @@ def _source_identity_text(configuration: ExperimentConfiguration) -> str:
         return f"verified@{source.tree_digest[:8]}"
     if isinstance(source, DirectorySnapshotSource):
         return f"snapshot@{source.tree_digest[:8]}"
-    return "unknown"
+    raise AssertionError(f"Unsupported discovery source type: {type(source).__name__}")
 
 
 def print_planning_arguments(
