@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from runforge.cli import main
 from runforge.cli.output import print_worker_progress, print_worker_summary
@@ -336,6 +340,62 @@ def test_worker_cli_prints_effective_arguments_progress_and_summary(tmp_path, ca
     assert "    stale after claim: 0" in output
     assert "  deferred: 0" in output
     assert "  invalid: 0" in output
+
+
+@pytest.mark.parametrize(
+    ("command", "ordered_lines"),
+    [
+        (
+            "run",
+            (
+                "RunForge run effective arguments:",
+                "  max tasks: unlimited",
+                "warning: missing status.json",
+                "Preparing experiment",
+                "Execution summary:",
+            ),
+        ),
+        (
+            "discover",
+            (
+                "RunForge discover effective arguments:",
+                "Experiments discovered under:",
+                "name=valid",
+                "invalid |",
+                "Summary:",
+            ),
+        ),
+    ],
+)
+def test_redirected_output_keeps_command_order(tmp_path, command, ordered_lines):
+    repository = _repository(tmp_path)
+    reports = tmp_path / "reports"
+    for name in ("valid", "invalid"):
+        experiment = plan_experiment(
+            PlanRequest(
+                name=name,
+                command=ExperimentCommand.argv((sys.executable, "train.py")),
+                source_path=repository,
+                output_root=reports,
+            )
+        )
+        if name == "invalid":
+            (experiment / "status.json").unlink()
+
+    environment = dict(os.environ)
+    environment.pop("PYTHONUNBUFFERED", None)
+    result = subprocess.run(
+        [sys.executable, "-m", "runforge", command, str(reports)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=environment,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == CLI_ERROR_EXIT
+    positions = [result.stdout.index(line) for line in ordered_lines]
+    assert positions == sorted(positions), result.stdout
 
 
 def test_worker_summary_lists_held_experiments_under_skipped(tmp_path, capsys):

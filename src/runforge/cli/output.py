@@ -81,8 +81,9 @@ def print_discovery(result: DiscoveryResult, *, stale_cutoff: datetime | None = 
     else:
         print("No experiments found.")
 
+    sys.stdout.flush()
     for diagnostic in result.diagnostics:
-        print(f"invalid | path={diagnostic.path} | error={diagnostic.message}", file=sys.stderr)
+        print(f"invalid | path={diagnostic.path} | error={diagnostic.message}", file=sys.stderr, flush=True)
 
     counts = Counter(experiment.status.state for experiment in result.experiments)
     print("Summary:")
@@ -287,6 +288,7 @@ def print_effective_arguments(
     print(f"RunForge {subcommand} effective arguments:")
     for label, value in rows:
         print(f"  {label}: {value}")
+    sys.stdout.flush()
 
 
 def _worker_print(message: str, *, file: object | None = None) -> None:
