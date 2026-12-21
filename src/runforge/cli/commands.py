@@ -85,7 +85,11 @@ def onstart(arguments: argparse.Namespace) -> int:
         print("error: refusing to continue without --single-node; nothing was changed", file=sys.stderr)
         return 2
     root = arguments.path.expanduser()
-    if not root.is_dir():
+    try:
+        is_directory = root.is_dir()
+    except OSError as error:
+        raise DiscoveryError(f"Report root cannot be accessed: {root}: {error}") from error
+    if not is_directory:
         raise DiscoveryError(f"Report root is not a directory: {root}")
     root = root.resolve()
     print_effective_arguments(

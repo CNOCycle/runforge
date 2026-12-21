@@ -1,4 +1,4 @@
-"""Planning reports unusable path arguments as errors, not tracebacks."""
+"""Planning and onstart report unusable path arguments as errors, not tracebacks."""
 
 from __future__ import annotations
 
@@ -231,3 +231,31 @@ def test_plan_reports_an_input_tree_entry_it_cannot_inspect(paths, tmp_path, cap
         )
     finally:
         (tree / "listed").chmod(0o700)
+
+
+@unsearchable
+def test_onstart_reports_a_report_root_it_cannot_lock(tmp_path, capsys):
+    root = tmp_path / "reports"
+    root.mkdir()
+    root.chmod(0o500)
+    try:
+        assert main(["onstart", "--single-node", str(root)]) == CLI_ERROR
+    finally:
+        root.chmod(0o700)
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert f"error: Could not open the onstart lock {root / '.onstart.lock'}: " in captured.err
+
+
+@unsearchable
+def test_onstart_reports_a_report_root_below_an_unsearchable_directory(tmp_path, capsys):
+    blocked = tmp_path / "blocked"
+    (blocked / "reports").mkdir(parents=True)
+    blocked.chmod(0)
+    try:
+        assert main(["onstart", "--single-node", str(blocked / "reports")]) == CLI_ERROR
+    finally:
+        blocked.chmod(0o700)
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert f"error: Report root cannot be accessed: {blocked / 'reports'}: " in captured.err
