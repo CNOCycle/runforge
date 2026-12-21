@@ -33,10 +33,7 @@ class ResolvedVerifiedDirectorySource:
 def resolve_verified_directory_source(source_path: Path) -> ResolvedVerifiedDirectorySource:
     """Scan and validate a live, path-backed non-Git source directory."""
     resolved_path = Path(source_path).expanduser()
-    if not is_safe_directory(resolved_path):
-        raise DirectorySourceResolutionError(
-            f"Verified-directory source must be a non-symlink directory: {resolved_path}"
-        )
+    _require_source_directory(resolved_path, "Verified-directory")
     try:
         scan = scan_directory(resolved_path, reject_ignored=True)
     except DirectoryScanError as error:
@@ -44,6 +41,15 @@ def resolve_verified_directory_source(source_path: Path) -> ResolvedVerifiedDire
     manifest = _manifest_from_scan(scan.files, scan.tree_digest)
     source = VerifiedDirectorySource(path=scan.root, tree_digest=scan.tree_digest)
     return ResolvedVerifiedDirectorySource(source=source, manifest=manifest)
+
+
+def _require_source_directory(path: Path, kind: str) -> None:
+    try:
+        safe = is_safe_directory(path)
+    except OSError as error:
+        raise DirectorySourceResolutionError(f"{kind} source cannot be accessed: {path}: {error}") from error
+    if not safe:
+        raise DirectorySourceResolutionError(f"{kind} source must be a non-symlink directory: {path}")
 
 
 def _manifest_from_scan(files: tuple[ScannedFile, ...], tree_digest: str) -> DirectorySourceManifest:
@@ -72,10 +78,7 @@ class ResolvedDirectorySnapshotSource:
 def resolve_directory_snapshot_source(source_path: Path) -> ResolvedDirectorySnapshotSource:
     """Atomically capture a non-Git source directory into a temporary staging tree."""
     resolved_path = Path(source_path).expanduser()
-    if not is_safe_directory(resolved_path):
-        raise DirectorySourceResolutionError(
-            f"Directory-snapshot source must be a non-symlink directory: {resolved_path}"
-        )
+    _require_source_directory(resolved_path, "Directory-snapshot")
     staging_root = Path(tempfile.mkdtemp(prefix="runforge-snapshot-"))
     captured_source = staging_root / DIRECTORY_SNAPSHOT_DIRECTORY
     try:

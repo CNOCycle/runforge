@@ -209,11 +209,20 @@ def _resolve_directory_plan(request: PlanRequest, mode: str) -> Iterator[_Direct
             source_path = resolved.source.path
 
         # PlanRequest requires an output root for either directory mode.
-        output_root = cast(Path, request.output_root).expanduser().resolve()
+        output_root = _resolved_output_root(cast(Path, request.output_root))
         _require_output_root_outside_source(output_root, source_path)
         yield _DirectoryPlan(
             output_root, _DIRECTORY_SOURCE_BANDS[mode], resolved.source, resolved.manifest, captured_source
         )
+
+
+def _resolved_output_root(output_root: Path) -> Path:
+    expanded = output_root.expanduser()
+    try:
+        return expanded.resolve()
+    except (OSError, RuntimeError) as error:
+        # Python 3.12 reports a symbolic link loop as RuntimeError.
+        raise PlanningError(f"Output directory cannot be resolved: {expanded}: {error}") from error
 
 
 def _require_output_root_outside_source(output_root: Path, source_path: Path) -> None:
@@ -357,13 +366,20 @@ def _destination(
     name: str,
     reserved: set[Path] | None = None,
 ) -> Path:
-    parent = output_root.expanduser().resolve() / slugify(band, "band")
-    parent.mkdir(parents=True, exist_ok=True)
+    parent = _resolved_output_root(output_root) / slugify(band, "band")
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise PlanningError(f"Could not create output directory {parent}: {error}") from error
     prefix = f"{identity[:_COMMIT_PREFIX_LENGTH]}_{slugify(name, 'experiment')}"
     index = 0
     while True:
         destination = parent / f"{prefix}_{index:04d}"
-        if not destination.exists() and (reserved is None or destination not in reserved):
+        try:
+            occupied = destination.exists()
+        except OSError as error:
+            raise PlanningError(f"Could not inspect output directory {parent}: {error}") from error
+        if not occupied and (reserved is None or destination not in reserved):
             return destination
         index += 1
 
@@ -386,7 +402,10 @@ def _publish(
 ) -> None:
     destination = prepared.destination
     temporary = destination.parent / f".{destination.name}.tmp-{uuid.uuid4().hex}"
-    temporary.mkdir()
+    try:
+        temporary.mkdir()
+    except OSError as error:
+        raise PlanningError(f"Could not publish experiment {destination}: {error}") from error
     layout = ExperimentDirectory(temporary)
     try:
         layout.save_configuration(prepared.configuration)
@@ -402,6 +421,9 @@ def _publish(
         if captured_source is not None:
             shutil.copytree(captured_source, layout.snapshot_source_directory)
         os.replace(temporary, destination)
+    except OSError as error:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise PlanningError(f"Could not publish experiment {destination}: {error}") from error
     except Exception:
         shutil.rmtree(temporary, ignore_errors=True)
         raise
