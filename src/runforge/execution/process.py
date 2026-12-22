@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import BinaryIO, TextIO
 
 from runforge.infrastructure.storage import ExperimentDirectory
+from runforge.schemas.directory_source import VerifiedDirectorySource
 from runforge.schemas.experiment import ExperimentConfiguration
 
 
@@ -30,6 +31,9 @@ def run_command(
     stream_output: bool,
 ) -> int:
     environment = os.environ.copy()
+    if isinstance(configuration.source, VerifiedDirectorySource):
+        # Bytecode caches written into the source would fail the next run's verification.
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
     environment.update(configuration.environment)
     environment["RUNFORGE_ARTIFACT_DIR"] = str(experiment.artifacts)
     environment["RUNFORGE_INPUT_DIR"] = str(experiment.inputs)
