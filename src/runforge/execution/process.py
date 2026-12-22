@@ -55,15 +55,15 @@ def run_command(
                 )
                 exit_code = _stream_process(process, stdout, stderr)
             else:
-                exit_code = subprocess.run(
+                process = subprocess.Popen(
                     command,
                     shell=configuration.command.mode == "shell",
                     cwd=working_directory,
                     env=environment,
                     stdout=stdout,
                     stderr=stderr,
-                    check=False,
-                ).returncode
+                )
+                exit_code = _wait_for_command(process)
         except OSError as error:
             raise CommandExecutionError(f"Could not start command: {error}") from error
         stdout.flush()
@@ -71,6 +71,23 @@ def run_command(
         os.fsync(stdout.fileno())
         os.fsync(stderr.fileno())
     return exit_code
+
+
+def _wait_for_command(process: subprocess.Popen[bytes]) -> int:
+    """Wait for the command, without abandoning it when the worker is interrupted.
+
+    The caller releases the claim and removes the workdir afterwards, so the
+    command gets to save its work and exit first. A second interrupt kills it.
+    """
+    try:
+        return process.wait()
+    except KeyboardInterrupt:
+        try:
+            process.wait()
+        except KeyboardInterrupt:
+            process.kill()
+            process.wait()
+        raise
 
 
 def _stream_process(
@@ -88,9 +105,11 @@ def _stream_process(
     ]
     for thread in threads:
         thread.start()
-    exit_code = process.wait()
-    for thread in threads:
-        thread.join()
+    try:
+        exit_code = _wait_for_command(process)
+    finally:
+        for thread in threads:
+            thread.join()
     if errors:
         raise CommandExecutionError(f"Could not write command output: {errors[0]}")
     return exit_code
