@@ -34,6 +34,31 @@ def test_discover_resolves_repository_head_and_branch_from_a_nested_path(tmp_pat
     assert head.branch == git(repository_path, "branch", "--show-current")
 
 
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [("diff.noprefix", "true"), ("diff.external", "true"), ("color.ui", "always")],
+)
+def test_tracked_patch_ignores_user_diff_settings(tmp_path, setting, value):
+    repository_path = _repository(tmp_path)
+    (repository_path / "unstaged.txt").write_text("unstaged change\n", encoding="utf-8")
+    git(repository_path, "config", setting, value)
+
+    patch = GitRepository.discover(repository_path).tracked_patch()
+
+    assert patch.startswith(b"diff --git a/unstaged.txt b/unstaged.txt\n")
+    assert b"\n-base\n+unstaged change\n" in patch
+
+
+def test_tracked_patch_keeps_context_despite_git_diff_opts(tmp_path, monkeypatch):
+    repository_path = create_git_repository(tmp_path / "repository", {"file.txt": "a\nb\nc\n"})
+    (repository_path / "file.txt").write_text("a\nchanged\nc\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_DIFF_OPTS", "--unified=0")
+
+    patch = GitRepository.discover(repository_path).tracked_patch()
+
+    assert b"\n a\n-b\n+changed\n c\n" in patch
+
+
 def test_discover_rejects_non_git_path_and_repository_without_head(tmp_path):
     non_git_path = tmp_path / "not-a-repository"
     non_git_path.mkdir()

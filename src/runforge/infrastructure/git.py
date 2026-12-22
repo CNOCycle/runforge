@@ -76,7 +76,8 @@ class GitRepository:
 
     def tracked_patch(self) -> bytes:
         """Return staged and unstaged tracked changes relative to HEAD."""
-        return self._run(["diff", "--binary", "HEAD", "--"]).stdout
+        # The plumbing command ignores the user's diff settings, so the patch always applies.
+        return self._run(["diff-index", "-p", "--binary", "HEAD", "--"]).stdout
 
     def untracked_files(self) -> list[str]:
         """List untracked, non-ignored paths without reading their contents."""
@@ -191,8 +192,12 @@ class GitRepository:
         *,
         required: bool = True,
     ) -> subprocess.CompletedProcess[bytes]:
+        # GIT_DIFF_OPTS can strip the context a captured patch needs, even from plumbing commands.
+        environment = {name: value for name, value in os.environ.items() if name != "GIT_DIFF_OPTS"}
         try:
-            result = subprocess.run(["git", "-C", str(path), *arguments], capture_output=True, check=False)
+            result = subprocess.run(
+                ["git", "-C", str(path), *arguments], capture_output=True, check=False, env=environment
+            )
         except FileNotFoundError as error:
             if required:
                 raise GitOperationError("Git executable was not found") from error

@@ -56,6 +56,14 @@ Ordinary run continues unrelated runnable plans and skips inprogress or claimed
 work. A successful exit can therefore leave interrupted experiments unfinished.
 Inspect the summary and discover again after recovery.
 
+When you press Ctrl+C, the worker waits for the command to exit before it
+releases the claim, so the command can save its work. The experiment stays
+inprogress. Press Ctrl+C again to kill the process RunForge started. Processes
+started by a shell script or launcher may keep running, so check for them before
+retrying. Press it again if two quick presses have no effect. With
+`--stream-output`, the worker also waits while a launched program keeps its
+output open.
+
 ### Identify the owner of an interrupted experiment
 
 The experiment's claim records who held it and since when:

@@ -56,6 +56,12 @@ their own source are your responsibility.
 
 This mode is deliberately local and non-portable.
 
+Because the command runs inside the source, RunForge sets
+`PYTHONDONTWRITEBYTECODE=1` for it, so imports do not leave `__pycache__` files
+that would fail the next run's verification. Any other file the command writes
+into the source still does. `python -E` and `-I` ignore the variable, and an
+`--env-file` entry for it replaces the value.
+
 ## Directory Snapshot
 
 Use this when you want the source captured with the experiment.
